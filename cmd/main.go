@@ -1,6 +1,7 @@
 package main
 
 import (
+	"aitplacements/internal/auth"
 	"aitplacements/internal/general"
 	"aitplacements/internal/repository"
 	"aitplacements/internal/user"
@@ -10,14 +11,14 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/caarlos0/env"
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
+	"github.com/joho/godotenv"
 	_ "github.com/joho/godotenv/autoload"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -25,33 +26,50 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "github.com/lib/pq"
 )
+type LocalConfig struct {
+	ServerPort          int    `env:"SERVER_PORT"`
+	DBHost              string `env:"DB_HOST"`
+	DBPort              int    `env:"DB_PORT"`
+	DBUser              string `env:"DB_USER"`
+	DBPassword          string `env:"DB_PASSWORD"`
+	DBName              string `env:"DB_NAME"`
+	DBSchema            string `env:"DB_SCHEMA"`
+	CognitoClientID     string `env:"CONGITO_CLIENT_ID"`
+	CognitoClientSecret string `env:"CONGITO_CLIENT_SECRET"`
+	CognitoRedirectUri  string `env:"CONGITO_REDIRECT_URI"`
+	CognitoIssuer       string `env:"CONGITO_ISSUER"`
+	FrontendCallbackUrl string `env:"FRONTEND_CALLBACK_URL"`
+}
 
 func main() {
-	serverPort, _ := strconv.Atoi(os.Getenv("SERVER_PORT"))
-	databaseName := os.Getenv("DB_DATABASE")
-	password := os.Getenv("DB_PASSWORD")
-	username := os.Getenv("DB_USERNAME")
-	host := os.Getenv("DB_HOST")
-	dbport, _ := strconv.Atoi(os.Getenv("DB_PORT"))
-	schema := os.Getenv("DB_SCHEMA")
-
+	// Load the environment variables
+	err := godotenv.Load("local.env")
+	if err != nil {
+		log.Fatal("Error loading .env file", err)
+	}
+	// Parse the environment variables
+	var localconfig LocalConfig
+	if err := env.Parse(&localconfig); err != nil {
+		log.Fatalf("Error reading the environment variables: %v", err)
+		return
+	}
 	// Declare a flag to run migrations only
 	migrateFlag := flag.Bool("migrate", false, "run migrations only")
 	// Parse the flags
 	flag.Parse()
 
 	if *migrateFlag {
-		migrateDatabase(username, password, host, databaseName, schema, dbport)
+		migrateDatabase(localconfig.DBUser, localconfig.DBPassword, localconfig.DBHost, localconfig.DBName, localconfig.DBSchema, localconfig.DBPort)
 		return
 	}
 	// Create a done channel to signal when the shutdown is complete
 	done := make(chan bool, 1)
 
-	dbInst, db := database.NewDatabasePg(username, password, host, databaseName, schema, dbport)
+	dbInst, db := database.NewDatabasePg(localconfig.DBUser, localconfig.DBPassword, localconfig.DBHost, localconfig.DBName, localconfig.DBSchema, localconfig.DBPort)
 
 	newServer := &http.Server{
-		Addr:    fmt.Sprintf(":%d", serverPort),
-		Handler: registerRoutes(dbInst, db),
+		Addr:    fmt.Sprintf(":%d", localconfig.ServerPort),
+		Handler: registerRoutes(dbInst, db, localconfig),
 	}
 	// Run graceful shutdown in a separate goroutine
 	go gracefulShutdown(done, newServer, dbInst)
@@ -66,7 +84,7 @@ func main() {
 	log.Println("Graceful shutdown complete.")
 }
 
-func registerRoutes(dbInst database.Database, db *pgx.Conn) *gin.Engine {
+func registerRoutes(dbInst database.Database, db *pgx.Conn, env LocalConfig) *gin.Engine {
 	// Declare Router
 	queries := repository.New(db)
 
@@ -75,10 +93,19 @@ func registerRoutes(dbInst database.Database, db *pgx.Conn) *gin.Engine {
 	// declare user handlers
 	userService := user.NewUserService(queries)
 	userHandlers := user.NewUserHandler(userService)
+	// declare auth handlers
+	authHandlers := auth.NewAuthHandler(env.CognitoClientID, env.CognitoClientSecret, env.CognitoRedirectUri, env.CognitoIssuer, env.FrontendCallbackUrl)
+
 
 	router := gin.Default()
 	// generic routes
 	router.GET("/health", generalHandlers.HealthCheck)
+	// auth routes
+	authRouter := router.Group("/auth")
+	authRouter.GET("/login", authHandlers.Login)
+	authRouter.GET("/logout", authHandlers.Logout)
+	authRouter.GET("/callback", authHandlers.Callback)
+
 	// user routes
 	userRouter := router.Group("/user")
 	userRouter.POST("/", userHandlers.RegisterUser)
