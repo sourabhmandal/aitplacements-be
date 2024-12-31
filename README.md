@@ -1,21 +1,4 @@
-# REST API Starter
-
-This is a RESTful API Starter with a single Hello World API endpoint.
-
-## Prerequisites 
-
-**Install Encore:**
-- **macOS:** `brew install encoredev/tap/encore`
-- **Linux:** `curl -L https://encore.dev/install.sh | bash`
-- **Windows:** `iwr https://encore.dev/install.ps1 | iex`
-
-## Create app
-
-Create a local app from this template:
-
-```bash
-encore app create my-app-name --example=hello-world
-```
+# AIT Placements Backend
 
 ## Run app locally
 
